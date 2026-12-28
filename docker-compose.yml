@@ -30,6 +30,7 @@ services:
       Jwt__Audience: ${JWT_AUDIENCE:-approvals-api}
       Jwt__Key: ${JWT_KEY:?set JWT_KEY in .env}
       Jwt__ExpiryMinutes: ${JWT_EXPIRY_MINUTES:-60}
+      Seed__Password: ${SEED_PASSWORD:?set SEED_PASSWORD in .env}
 
 volumes:
   sqlserver-data:

@@ -2,7 +2,10 @@ using System.Text;
 using Approvals.Api.Common.Auth;
 using Approvals.Api.Common.Errors;
 using Approvals.Api.Data;
+using Approvals.Api.Features.Users;
+using Approvals.Api.Features.Auth;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
@@ -33,9 +36,13 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
             ValidateIssuerSigningKey = true,
             IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwt.Key)),
             ValidateLifetime = true,
-            ClockSkew = TimeSpan.FromSeconds(30)
+            ClockSkew = TimeSpan.FromSeconds(30),
+            // Must match the claim name in the token, since MapInboundClaims is off.
+            RoleClaimType = "role"
         };
     });
+builder.Services.AddSingleton<IPasswordHasher<User>, PasswordHasher<User>>();
+builder.Services.AddSingleton<TokenService>();
 // TODO(me): authorization policies
 builder.Services.AddAuthorization();
 
@@ -71,7 +78,12 @@ if (app.Environment.IsDevelopment())
     // Dev-only convenience: in production, migrations run as a deliberate deploy step, not racing across instances on boot.
     using (var scope = app.Services.CreateScope())
     {
-        scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.Migrate();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        db.Database.Migrate();
+        DevSeeder.Seed(
+            db,
+            scope.ServiceProvider.GetRequiredService<IPasswordHasher<User>>(),
+            app.Configuration["Seed:Password"]);
     }
 
     app.UseSwagger();
