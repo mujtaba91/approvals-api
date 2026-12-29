@@ -61,12 +61,12 @@ public class RequestsController(AppDbContext db) : ControllerBase
 
     [HttpGet]
     [Authorize]
-    public async Task<ActionResult<PagedResponse<RequestResponse>>> List([FromQuery] PageQuery page, CancellationToken ct)
+    public async Task<ActionResult<PagedResponse<RequestResponse>>> List([FromQuery] PageQuery paging, CancellationToken ct)
     {
         var query = await VisibleRequestsAsync(ct);
 
         return await ToResponse(query.OrderByDescending(a => a.CreatedAt).ThenByDescending(a => a.Id))
-            .ToPagedResponseAsync(page, ct);
+            .ToPagedResponseAsync(paging, ct);
     }
 
     [HttpGet("{id:int}")]
