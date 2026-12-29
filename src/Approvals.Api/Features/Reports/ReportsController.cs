@@ -1,6 +1,6 @@
-using System.Security.Claims;
 using Approvals.Api.Data;
 using Approvals.Api.Features.Requests;
+using Approvals.Api.Features.Users;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -15,8 +15,9 @@ public class ReportsController(AppDbContext db) : ControllerBase
     [Authorize]
     public async Task<ActionResult<IReadOnlyList<StatusCountResponse>>> RequestsByStatus(CancellationToken ct)
     {
-        var userId = int.Parse(User.FindFirstValue("sub")!);
-        var me = await db.Users.SingleAsync(u => u.Id == userId, ct);
+        var me = await db.FindCurrentUserAsync(User, ct);
+        if (me is null)
+            return Problem(statusCode: 401, title: "User no longer exists.");
 
         var counts = await db.ApprovalRequests
             .VisibleTo(me)

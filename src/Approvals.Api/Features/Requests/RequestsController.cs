@@ -2,7 +2,6 @@ using Approvals.Api.Data;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using System.Security.Claims;
 using Approvals.Api.Features.Audit;
 using Approvals.Api.Features.Users;
 using Approvals.Api.Common.Pagination;
@@ -17,12 +16,14 @@ public class RequestsController(AppDbContext db) : ControllerBase
     [Authorize(Roles = "Employee,Manager")]
     public async Task<ActionResult<RequestResponse>> Create(SubmitRequest request, CancellationToken ct)
     {
-        var userId = int.Parse(User.FindFirstValue("sub")!);
-
-        var user = await db.Users.SingleOrDefaultAsync(u => u.Id == userId, ct);
-        if (user == null)
+        var user = await db.FindCurrentUserAsync(User, ct);
+        if (user is null)
         {
-            return Problem(statusCode: 401, title: "User no longer exists.");
+            return UserGone();
+        }
+        if (ApprovalSteps.StartFor(user.Role) is not RequestStatus startStatus)
+        {
+            return Problem(statusCode: 403, title: "Your role cannot submit requests.");
         }
         if (user.DepartmentId is not int departmentId)
         {
@@ -32,10 +33,10 @@ public class RequestsController(AppDbContext db) : ControllerBase
         var approval = new ApprovalRequest
         {
             Title = request.Title,
-            CreatedById = userId,
+            CreatedById = user.Id,
             Amount = request.Amount,
             DepartmentId = departmentId,
-            Status = user.Role == Role.Manager ? RequestStatus.PendingAdmin : RequestStatus.PendingManager,
+            Status = startStatus,
             CreatedAt = now,
             UpdatedAt = now
         };
@@ -63,9 +64,11 @@ public class RequestsController(AppDbContext db) : ControllerBase
     [Authorize]
     public async Task<ActionResult<PagedResponse<RequestResponse>>> List([FromQuery] PageQuery paging, CancellationToken ct)
     {
-        var query = await VisibleRequestsAsync(ct);
+        var me = await db.FindCurrentUserAsync(User, ct);
+        if (me is null)
+            return UserGone();
 
-        return await ToResponse(query.OrderByDescending(a => a.CreatedAt).ThenByDescending(a => a.Id))
+        return await ToResponse(db.ApprovalRequests.VisibleTo(me).OrderByDescending(a => a.CreatedAt).ThenByDescending(a => a.Id))
             .ToPagedResponseAsync(paging, ct);
     }
 
@@ -73,8 +76,12 @@ public class RequestsController(AppDbContext db) : ControllerBase
     [Authorize]
     public async Task<ActionResult<RequestResponse>> Get(int id, CancellationToken ct)
     {
-        var query = await VisibleRequestsAsync(ct);
-        var request = await ToResponse(query.Where(a => a.Id == id)).SingleOrDefaultAsync(ct);
+        var me = await db.FindCurrentUserAsync(User, ct);
+        if (me is null)
+            return UserGone();
+
+        var request = await ToResponse(db.ApprovalRequests.VisibleTo(me).Where(a => a.Id == id))
+            .SingleOrDefaultAsync(ct);
 
         // 404 for hidden requests too, so ids cannot be probed.
         return request is null ? NotFound() : request;
@@ -85,8 +92,11 @@ public class RequestsController(AppDbContext db) : ControllerBase
     [Authorize]
     public async Task<ActionResult<IReadOnlyList<AuditEntryResponse>>> Audit(int id, CancellationToken ct)
     {
-        var visible = await VisibleRequestsAsync(ct);
-        if (!await visible.AnyAsync(a => a.Id == id, ct))
+        var me = await db.FindCurrentUserAsync(User, ct);
+        if (me is null)
+            return UserGone();
+
+        if (!await db.ApprovalRequests.VisibleTo(me).AnyAsync(a => a.Id == id, ct))
             return NotFound();
 
         return await db.AuditEntries
@@ -115,29 +125,24 @@ public class RequestsController(AppDbContext db) : ControllerBase
     private async Task<ActionResult<RequestResponse>> DecideAsync(
         int id, AuditAction action, string? reason, CancellationToken ct)
     {
+        var me = await db.FindCurrentUserAsync(User, ct);
+        if (me is null)
+            return UserGone();
+
         // Starting from the visible set gives other departments a 404.
-        var visible = await VisibleRequestsAsync(ct);
-        var request = await visible.SingleOrDefaultAsync(a => a.Id == id, ct);
+        var request = await db.ApprovalRequests.VisibleTo(me).SingleOrDefaultAsync(a => a.Id == id, ct);
         if (request is null)
             return NotFound();
 
         var from = request.Status;
-        if (from is RequestStatus.Approved or RequestStatus.Rejected)
+        if (ApprovalSteps.StepFor(from) is not var (actor, next))
             return Problem(statusCode: 409, title: "This request is already closed.");
 
-        var userId = int.Parse(User.FindFirstValue("sub")!);
-        var me = await db.Users.SingleAsync(u => u.Id == userId, ct);
-
-        var mayAct =
-            (from == RequestStatus.PendingManager && me.Role == Role.Manager) ||
-            (from == RequestStatus.PendingAdmin && me.Role == Role.Admin);
-        if (!mayAct)
+        if (me.Role != actor)
             return Problem(statusCode: 403, title: "You cannot act on this request at this stage.");
 
         var now = DateTime.UtcNow;
-        request.Status = action == AuditAction.Rejected ? RequestStatus.Rejected
-            : from == RequestStatus.PendingManager ? RequestStatus.PendingAdmin
-            : RequestStatus.Approved;
+        request.Status = action == AuditAction.Rejected ? RequestStatus.Rejected : next;
         request.RejectionReason = reason;
         request.UpdatedAt = now;
 
@@ -167,13 +172,7 @@ public class RequestsController(AppDbContext db) : ControllerBase
             request.CreatedAt, request.UpdatedAt);
     }
 
-    private async Task<IQueryable<ApprovalRequest>> VisibleRequestsAsync(CancellationToken ct)
-    {
-        var userId = int.Parse(User.FindFirstValue("sub")!);
-        var me = await db.Users.SingleAsync(u => u.Id == userId, ct);
-
-        return db.ApprovalRequests.VisibleTo(me);
-    }
+    private ObjectResult UserGone() => Problem(statusCode: 401, title: "User no longer exists.");
 
     private static IQueryable<RequestResponse> ToResponse(IQueryable<ApprovalRequest> query) =>
         query.Select(a => new RequestResponse(
