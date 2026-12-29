@@ -3,7 +3,7 @@ namespace Approvals.Api.Features.Requests;
 public enum RequestStatus
 {
     PendingManager,
-    PendingAdmin, 
-    Approved, 
+    PendingAdmin,
+    Approved,
     Rejected
 }
