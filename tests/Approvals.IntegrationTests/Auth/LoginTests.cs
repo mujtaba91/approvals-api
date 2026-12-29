@@ -4,7 +4,8 @@ using Approvals.Api.Features.Auth;
 
 namespace Approvals.IntegrationTests.Auth;
 
-public class LoginTests(ApiFactory factory) : IClassFixture<ApiFactory>
+[Collection(ApiCollection.Name)]
+public class LoginTests(ApiFactory factory)
 {
     // Proves the container, migrations and app start work.
     [Fact]

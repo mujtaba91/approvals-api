@@ -1,7 +1,16 @@
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Security.Cryptography;
+using Approvals.Api.Data;
+using Approvals.Api.Features.Auth;
+using Approvals.Api.Features.Departments;
+using Approvals.Api.Features.Users;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Testcontainers.MsSql;
 
 namespace Approvals.IntegrationTests;
@@ -29,6 +38,43 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         builder.UseSetting("Jwt:Audience", "approvals-tests");
         builder.UseSetting("Jwt:Key", RandomSecret());
         builder.UseSetting("Seed:Password", SeedPassword);
+    }
+
+    // A client already logged in as one of TestUsers.
+    public async Task<HttpClient> CreateClientForAsync(string email)
+    {
+        var client = CreateClient();
+        var response = await client.PostAsJsonAsync("/auth/login", new LoginRequest(email, SeedPassword));
+        response.EnsureSuccessStatusCode();
+
+        var login = await response.Content.ReadFromJsonAsync<LoginResponse>();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", login!.Token);
+        return client;
+    }
+
+    // Adds a second department after the app has migrated and seeded.
+    protected override IHost CreateHost(IHostBuilder builder)
+    {
+        var host = base.CreateHost(builder);
+
+        using var scope = host.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var manager = new User
+        {
+            Name = "Other Manager",
+            Email = TestUsers.OtherManager,
+            PasswordHash = string.Empty,
+            Role = Role.Manager,
+            Department = new Department { Name = "Sales" },
+            CreatedAt = DateTime.UtcNow
+        };
+        manager.PasswordHash = scope.ServiceProvider
+            .GetRequiredService<IPasswordHasher<User>>()
+            .HashPassword(manager, SeedPassword);
+        db.Users.Add(manager);
+        db.SaveChanges();
+
+        return host;
     }
 
     public Task InitializeAsync() => _sql.StartAsync();
