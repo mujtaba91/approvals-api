@@ -43,7 +43,6 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
     });
 builder.Services.AddSingleton<IPasswordHasher<User>, PasswordHasher<User>>();
 builder.Services.AddSingleton<TokenService>();
-// TODO(me): authorization policies
 builder.Services.AddAuthorization();
 
 builder.Services.AddProblemDetails();
