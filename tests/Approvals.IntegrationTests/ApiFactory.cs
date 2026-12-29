@@ -52,7 +52,7 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         return client;
     }
 
-    // Adds a second department after the app has migrated and seeded.
+    // Adds a second department and a user without one after the app has migrated and seeded.
     protected override IHost CreateHost(IHostBuilder builder)
     {
         var host = base.CreateHost(builder);
@@ -68,10 +68,19 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
             Department = new Department { Name = "Sales" },
             CreatedAt = DateTime.UtcNow
         };
-        manager.PasswordHash = scope.ServiceProvider
-            .GetRequiredService<IPasswordHasher<User>>()
-            .HashPassword(manager, SeedPassword);
-        db.Users.Add(manager);
+        var noDepartment = new User
+        {
+            Name = "No Department",
+            Email = TestUsers.NoDepartment,
+            PasswordHash = string.Empty,
+            Role = Role.Employee,
+            CreatedAt = DateTime.UtcNow
+        };
+
+        var hasher = scope.ServiceProvider.GetRequiredService<IPasswordHasher<User>>();
+        manager.PasswordHash = hasher.HashPassword(manager, SeedPassword);
+        noDepartment.PasswordHash = hasher.HashPassword(noDepartment, SeedPassword);
+        db.Users.AddRange(manager, noDepartment);
         db.SaveChanges();
 
         return host;

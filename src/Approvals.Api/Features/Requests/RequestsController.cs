@@ -24,13 +24,17 @@ public class RequestsController(AppDbContext db) : ControllerBase
         {
             return Problem(statusCode: 401, title: "User no longer exists.");
         }
+        if (user.DepartmentId is not int departmentId)
+        {
+            return Problem(statusCode: 409, title: "You must belong to a department to submit a request.");
+        }
         var now = DateTime.UtcNow;
         var approval = new ApprovalRequest
         {
             Title = request.Title,
             CreatedById = userId,
             Amount = request.Amount,
-            DepartmentId = user.DepartmentId!.Value,
+            DepartmentId = departmentId,
             Status = user.Role == Role.Manager ? RequestStatus.PendingAdmin : RequestStatus.PendingManager,
             CreatedAt = now,
             UpdatedAt = now
@@ -49,7 +53,7 @@ public class RequestsController(AppDbContext db) : ControllerBase
         db.ApprovalRequests.Add(approval);
         db.AuditEntries.Add(audit);
         await db.SaveChangesAsync(ct);
-        return StatusCode(201, new RequestResponse(
+        return CreatedAtAction(nameof(Get), new { id = approval.Id }, new RequestResponse(
             approval.Id, approval.Title, approval.Amount, approval.Status.ToString(),
             approval.CreatedById, approval.DepartmentId, approval.RejectionReason,
             approval.CreatedAt, approval.UpdatedAt));

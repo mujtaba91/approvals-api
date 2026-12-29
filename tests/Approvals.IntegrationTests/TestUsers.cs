@@ -8,4 +8,6 @@ public static class TestUsers
 
     // Manager of a different department from Employee.
     public const string OtherManager = "other.manager@approvals.local";
+
+    public const string NoDepartment = "no.department@approvals.local";
 }
