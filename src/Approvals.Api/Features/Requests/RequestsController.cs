@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
 using Approvals.Api.Features.Audit;
 using Approvals.Api.Features.Users;
+using Approvals.Api.Common.Pagination;
 
 namespace Approvals.Api.Features.Requests;
 
@@ -53,4 +54,45 @@ public class RequestsController(AppDbContext db) : ControllerBase
             approval.CreatedById, approval.DepartmentId, approval.RejectionReason,
             approval.CreatedAt, approval.UpdatedAt));
     }
+
+    [HttpGet]
+    [Authorize]
+    public async Task<ActionResult<PagedResponse<RequestResponse>>> List([FromQuery] PageQuery page, CancellationToken ct)
+    {
+        var query = await VisibleRequestsAsync(ct);
+
+        return await ToResponse(query.OrderByDescending(a => a.CreatedAt).ThenByDescending(a => a.Id))
+            .ToPagedResponseAsync(page, ct);
+    }
+
+    [HttpGet("{id:int}")]
+    [Authorize]
+    public async Task<ActionResult<RequestResponse>> Get(int id, CancellationToken ct)
+    {
+        var query = await VisibleRequestsAsync(ct);
+        var request = await ToResponse(query.Where(a => a.Id == id)).SingleOrDefaultAsync(ct);
+
+        // 404 for hidden requests too, so ids cannot be probed.
+        return request is null ? NotFound() : request;
+    }
+
+    private async Task<IQueryable<ApprovalRequest>> VisibleRequestsAsync(CancellationToken ct)
+    {
+        var userId = int.Parse(User.FindFirstValue("sub")!);
+        var me = await db.Users.SingleAsync(u => u.Id == userId, ct);
+
+        IQueryable<ApprovalRequest> query = db.ApprovalRequests;
+
+        if (me.Role == Role.Employee)
+            query = query.Where(a => a.CreatedById == me.Id);
+        else if (me.Role == Role.Manager)
+            query = query.Where(a => a.DepartmentId == me.DepartmentId);
+
+        return query;
+    }
+
+    private static IQueryable<RequestResponse> ToResponse(IQueryable<ApprovalRequest> query) =>
+        query.Select(a => new RequestResponse(
+            a.Id, a.Title, a.Amount, a.Status.ToString(), a.CreatedById, a.DepartmentId,
+            a.RejectionReason, a.CreatedAt, a.UpdatedAt));
 }
