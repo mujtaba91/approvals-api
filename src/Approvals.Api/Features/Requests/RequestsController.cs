@@ -76,6 +76,71 @@ public class RequestsController(AppDbContext db) : ControllerBase
         return request is null ? NotFound() : request;
     }
 
+    [HttpPost("{id:int}/approve")]
+    [Authorize(Roles = "Manager,Admin")]
+    public Task<ActionResult<RequestResponse>> Approve(int id, CancellationToken ct) =>
+        DecideAsync(id, AuditAction.Approved, null, ct);
+
+    [HttpPost("{id:int}/reject")]
+    [Authorize(Roles = "Manager,Admin")]
+    public Task<ActionResult<RequestResponse>> Reject(int id, RejectRequest body, CancellationToken ct) =>
+        DecideAsync(id, AuditAction.Rejected, body.Reason, ct);
+
+    private async Task<ActionResult<RequestResponse>> DecideAsync(
+        int id, AuditAction action, string? reason, CancellationToken ct)
+    {
+        // Starting from the visible set gives other departments a 404.
+        var visible = await VisibleRequestsAsync(ct);
+        var request = await visible.SingleOrDefaultAsync(a => a.Id == id, ct);
+        if (request is null)
+            return NotFound();
+
+        var from = request.Status;
+        if (from is RequestStatus.Approved or RequestStatus.Rejected)
+            return Problem(statusCode: 409, title: "This request is already closed.");
+
+        var userId = int.Parse(User.FindFirstValue("sub")!);
+        var me = await db.Users.SingleAsync(u => u.Id == userId, ct);
+
+        var mayAct =
+            (from == RequestStatus.PendingManager && me.Role == Role.Manager) ||
+            (from == RequestStatus.PendingAdmin && me.Role == Role.Admin);
+        if (!mayAct)
+            return Problem(statusCode: 403, title: "You cannot act on this request at this stage.");
+
+        var now = DateTime.UtcNow;
+        request.Status = action == AuditAction.Rejected ? RequestStatus.Rejected
+            : from == RequestStatus.PendingManager ? RequestStatus.PendingAdmin
+            : RequestStatus.Approved;
+        request.RejectionReason = reason;
+        request.UpdatedAt = now;
+
+        db.AuditEntries.Add(new AuditEntry
+        {
+            Request = request,
+            ActorId = me.Id,
+            Action = action,
+            FromStatus = from,
+            ToStatus = request.Status,
+            CreatedAt = now
+        });
+
+        try
+        {
+            // One save: the change and its audit entry commit together or not at all.
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Problem(statusCode: 409, title: "The request was changed by someone else. Reload and retry.");
+        }
+
+        return new RequestResponse(
+            request.Id, request.Title, request.Amount, request.Status.ToString(),
+            request.CreatedById, request.DepartmentId, request.RejectionReason,
+            request.CreatedAt, request.UpdatedAt);
+    }
+
     private async Task<IQueryable<ApprovalRequest>> VisibleRequestsAsync(CancellationToken ct)
     {
         var userId = int.Parse(User.FindFirstValue("sub")!);
