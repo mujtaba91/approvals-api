@@ -133,6 +133,7 @@ Needs the .NET 10 SDK and Docker. The integration tests call the real API agains
 
 - **Refresh tokens:** shown in [ticketing-api](https://github.com/mujtaba91/ticketing-api).
 - **User and department management:** demo data covers what the approval flow needs.
+- **CSV/Excel export:** postponed to put the time into the approval rules and their tests. The report returns JSON counts for now.
 - **Cancelling a request:** it would add another state without showing anything new.
 - **Notifications and file attachments:** not part of the approval rules.
 - **Hosting:** the project runs locally with Docker.
