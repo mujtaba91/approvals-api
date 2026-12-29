@@ -172,14 +172,7 @@ public class RequestsController(AppDbContext db) : ControllerBase
         var userId = int.Parse(User.FindFirstValue("sub")!);
         var me = await db.Users.SingleAsync(u => u.Id == userId, ct);
 
-        IQueryable<ApprovalRequest> query = db.ApprovalRequests;
-
-        if (me.Role == Role.Employee)
-            query = query.Where(a => a.CreatedById == me.Id);
-        else if (me.Role == Role.Manager)
-            query = query.Where(a => a.DepartmentId == me.DepartmentId);
-
-        return query;
+        return db.ApprovalRequests.VisibleTo(me);
     }
 
     private static IQueryable<RequestResponse> ToResponse(IQueryable<ApprovalRequest> query) =>
