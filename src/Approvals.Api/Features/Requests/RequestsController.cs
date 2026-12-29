@@ -76,6 +76,28 @@ public class RequestsController(AppDbContext db) : ControllerBase
         return request is null ? NotFound() : request;
     }
 
+    // Not paged: a request has at most three entries.
+    [HttpGet("{id:int}/audit")]
+    [Authorize]
+    public async Task<ActionResult<IReadOnlyList<AuditEntryResponse>>> Audit(int id, CancellationToken ct)
+    {
+        var visible = await VisibleRequestsAsync(ct);
+        if (!await visible.AnyAsync(a => a.Id == id, ct))
+            return NotFound();
+
+        return await db.AuditEntries
+            .Where(e => e.RequestId == id)
+            .OrderBy(e => e.CreatedAt).ThenBy(e => e.Id)
+            .Select(e => new AuditEntryResponse(
+                e.Action.ToString(),
+                e.FromStatus == null ? null : e.FromStatus.ToString(),
+                e.ToStatus.ToString(),
+                e.ActorId,
+                e.Actor.Name,
+                e.CreatedAt))
+            .ToListAsync(ct);
+    }
+
     [HttpPost("{id:int}/approve")]
     [Authorize(Roles = "Manager,Admin")]
     public Task<ActionResult<RequestResponse>> Approve(int id, CancellationToken ct) =>
